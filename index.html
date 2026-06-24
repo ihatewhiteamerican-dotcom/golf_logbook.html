@@ -358,6 +358,26 @@
       <h2>内訳グラフ</h2>
       <div class="chart-wrap"><canvas id="distChart"></canvas></div>
     </div>
+
+    <!-- 練習→ラウンド 相関ダッシュボード -->
+    <div class="card" style="border:2px solid var(--turf)">
+      <h2><span class="num">🔬</span>練習 × ラウンド 相関分析</h2>
+      <p class="hint" style="margin-bottom:8px">直近のラウンドそれぞれについて、その<b>前30日間</b>に積み上げた練習量・アプローチ成功率と、当日のスコアの関係を見ます。練習が効いているかを確認できます（年で絞り込まず全期間で計算）。</p>
+      <div id="corrSummary" class="stat-grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:6px"></div>
+      <p class="hint" id="corrNote" style="margin-top:4px"></p>
+    </div>
+
+    <div class="card">
+      <h2>アプローチ成功率 × スコア</h2>
+      <p class="hint" style="margin-bottom:8px">横軸＝ラウンド前30日間のアプローチ平均成功率、縦軸＝そのラウンドのスコア。右下に向かうほど「アプローチが good ＝スコアが良い」傾向。</p>
+      <div class="chart-wrap"><canvas id="corrApChart"></canvas></div>
+    </div>
+
+    <div class="card">
+      <h2>練習回数 × スコア</h2>
+      <p class="hint" style="margin-bottom:8px">横軸＝ラウンド前30日間の練習回数、縦軸＝そのラウンドのスコア。練習量とスコアの関係を見ます。</p>
+      <div class="chart-wrap"><canvas id="corrFreqChart"></canvas></div>
+    </div>
   </section>
 
   <!-- ===== 練習 ===== -->
@@ -446,6 +466,8 @@
       <div class="btn-row">
         <button class="btn btn-ghost" id="importBtn">📥 バックアップ復元(JSON)</button>
         <input type="file" id="importFile" accept=".json" style="display:none">
+        <button class="btn btn-ghost" id="importXlsxRoundBtn">⛳ Excelからラウンドを取り込み</button>
+        <input type="file" id="importXlsxRoundFile" accept=".xlsx,.xls" style="display:none">
         <button class="btn btn-ghost" id="importXlsxBtn">📗 Excelから練習を取り込み</button>
         <input type="file" id="importXlsxFile" accept=".xlsx,.xls" style="display:none">
       </div>
@@ -458,7 +480,9 @@
       <p class="hint">iPhoneのSafari／WindowsのChrome・Edgeなど、ブラウザがあればどちらでも使えます。<br>
       iPhoneでは共有ボタン →「ホーム画面に追加」でアプリのように起動できます。<br>
       Windowsではアドレスバーのインストールアイコンでアプリ化できます。<br>
-      Excel書き出しには「練習サマリー」「番手別明細」シートも含まれ、AI評価・改善ポイント・練習提案の記入欄を空列で用意しています。記入したExcelは「Excelから練習を取り込み」で再読み込みできます。</p>
+      <b>ラウンドの取り込み：</b>「Excelに書き出し」で出力した形式（「ホール明細」シート）と同じ列構成のExcelを「Excelからラウンドを取り込み」で読み込めます。スコアカードを撮影してExcel化したものも同じ形式なら取り込めます。<br>
+      Excel書き出しには「練習サマリー」「番手別明細」シートも含まれ、AI評価・改善ポイント・練習提案の記入欄を空列で用意しています。記入したExcelは「Excelから練習を取り込み」で再読み込みできます。<br>
+      <b>バックアップは「バックアップ保存(JSON)」が最も確実です</b>（全データを欠損なく保存・復元できます）。Excelは記録・共有・取り込み用としてご利用ください。</p>
     </div>
   </section>
 </main>
@@ -698,7 +722,7 @@ function renderHistory(){
 }
 
 // ============ 統計 ============
-let trendChart=null, distChart=null;
+let trendChart=null, distChart=null, corrApChart=null, corrFreqChart=null;
 function years(){ return [...new Set(rounds.map(r=>r.date.slice(0,4)))].sort().reverse(); }
 
 function renderStats(){
@@ -708,12 +732,17 @@ function renderStats(){
   const cur=sel.value && ys.includes(sel.value)?sel.value:ys[0];
   sel.innerHTML=ys.map(y=>`<option ${y===cur?'selected':''}>${y}</option>`).join('');
   drawStats(cur);
+  drawCorrelation();
   sel.onchange=()=>drawStats(sel.value);
 }
 function resetStats(){
   ['st-avg','st-best','st-rounds','st-worst'].forEach(i=>document.getElementById(i).textContent='–');
   document.querySelector('#distTable tbody').innerHTML='';
   if(trendChart)trendChart.destroy(); if(distChart)distChart.destroy();
+  if(corrApChart){corrApChart.destroy();corrApChart=null;}
+  if(corrFreqChart){corrFreqChart.destroy();corrFreqChart=null;}
+  const cs=document.getElementById('corrSummary'); if(cs)cs.innerHTML='';
+  const cn=document.getElementById('corrNote'); if(cn)cn.innerHTML='';
 }
 function drawStats(year){
   const rs=rounds.filter(r=>r.date.startsWith(year)).slice().sort((a,b)=>a.date<b.date?-1:1);
@@ -768,6 +797,104 @@ function drawStats(year){
     data:{labels:rows.map(r=>r[0]),datasets:[{data:rows.map(r=>r[1]),backgroundColor:rows.map(r=>r[2]),borderColor:'#fcfcf7',borderWidth:3}]},
     options:{responsive:true,maintainAspectRatio:false,
       plugins:{legend:{position:'right',labels:{font:{family:'inherit'},boxWidth:14,padding:10}}}}
+  });
+
+}
+
+// ============ 練習→ラウンド 相関ダッシュボード ============
+function pearson(pairs){
+  const n=pairs.length;
+  if(n<3) return null;
+  const sx=pairs.reduce((a,p)=>a+p[0],0), sy=pairs.reduce((a,p)=>a+p[1],0);
+  const mx=sx/n, my=sy/n;
+  let num=0,dx=0,dy=0;
+  pairs.forEach(([x,y])=>{ num+=(x-mx)*(y-my); dx+=(x-mx)**2; dy+=(y-my)**2; });
+  if(dx===0||dy===0) return null;
+  return num/Math.sqrt(dx*dy);
+}
+function corrStrength(r){
+  const a=Math.abs(r);
+  if(a<0.2) return 'ほぼ無相関';
+  if(a<0.4) return '弱い相関';
+  if(a<0.7) return '中程度の相関';
+  return '強い相関';
+}
+function daysBetween(d1,d2){ return (new Date(d1)-new Date(d2))/86400000; }
+
+function drawCorrelation(){
+  const WINDOW=30; // 直前30日
+  // 各ラウンドについて、前WINDOW日間の練習を集計
+  const apPairs=[];   // [前30日のアプローチ平均成功率, スコア]
+  const freqPairs=[]; // [前30日の練習回数, スコア]
+  const sortedRounds=rounds.slice().filter(r=>r.date&&r.total).sort((a,b)=>a.date<b.date?-1:1);
+  sortedRounds.forEach(r=>{
+    const prior=practices.filter(p=>{
+      if(!p.date) return false;
+      const d=daysBetween(r.date,p.date);
+      return d>=0 && d<=WINDOW;
+    });
+    // アプローチ成功率（試行のあるものだけ平均）
+    const apList=prior.map(p=>apRate(p)).filter(v=>v!=null);
+    if(apList.length){
+      const apAvg=apList.reduce((a,b)=>a+b,0)/apList.length;
+      apPairs.push([apAvg, r.total]);
+    }
+    freqPairs.push([prior.length, r.total]);
+  });
+
+  const rAp=pearson(apPairs), rFreq=pearson(freqPairs);
+  // 全期間のアプローチ平均（参考値）
+  const allAp=practices.map(p=>apRate(p)).filter(v=>v!=null);
+  const apMean=allAp.length?(allAp.reduce((a,b)=>a+b,0)/allAp.length).toFixed(0):'–';
+
+  // サマリーカード
+  const cs=document.getElementById('corrSummary');
+  const fmt=(v)=> v==null?'–':(v>0?'+':'')+v.toFixed(2);
+  cs.innerHTML=`
+    <div class="stat-big" style="background:linear-gradient(160deg,#3a8a5c,#1f5d3a)">
+      <div class="v" style="font-size:30px">${apMean}${apMean==='–'?'':'%'}</div><div class="l">アプローチ平均成功率</div></div>
+    <div class="stat-big" style="background:linear-gradient(160deg,#b8902f,#8a6a1f)">
+      <div class="v" style="font-size:30px">${fmt(rAp)}</div><div class="l">アプローチ↔スコア 相関</div></div>
+    <div class="stat-big">
+      <div class="v" style="font-size:30px">${fmt(rFreq)}</div><div class="l">練習回数↔スコア 相関</div></div>`;
+
+  // 解説テキスト
+  const note=document.getElementById('corrNote');
+  const parts=[];
+  if(rAp!=null){
+    const dir = rAp<=0 ? 'アプローチ成功率が高いほどスコアが良い（小さい）傾向' : 'いまのデータでは逆の傾向（要データ蓄積）';
+    parts.push(`アプローチ成功率とスコアは「${corrStrength(rAp)}」。${dir}。`);
+  }
+  if(rFreq!=null){
+    const dir = rFreq<=0 ? '練習回数が多いほどスコアが良い傾向' : 'いまのデータでは練習回数とスコアの良い関係は出ていません';
+    parts.push(`練習回数とスコアは「${corrStrength(rFreq)}」。${dir}。`);
+  }
+  if(parts.length===0) parts.push('相関を計算するにはデータが不足しています（ラウンド3件以上＋対応する練習記録が必要）。記録を続けると自動で分析されます。');
+  parts.push('※相関係数は -1〜+1。スコアは小さいほど良いため、マイナスが大きいほど「練習が効いている」ことを意味します。');
+  note.innerHTML=parts.join('<br>');
+
+  // 散布図：アプローチ成功率 × スコア
+  if(corrApChart)corrApChart.destroy();
+  corrApChart=new Chart(document.getElementById('corrApChart'),{
+    type:'scatter',
+    data:{datasets:[{label:'ラウンド',data:apPairs.map(p=>({x:p[0],y:p[1]})),
+      backgroundColor:'#c0392b',borderColor:'#fff',borderWidth:1.5,pointRadius:7,pointHoverRadius:9}]},
+    options:{responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{display:false},tooltip:{callbacks:{label:(c)=>`成功率${c.parsed.x.toFixed(0)}% / スコア${c.parsed.y}`}}},
+      scales:{x:{title:{display:true,text:'前30日のアプローチ平均成功率(%)'},grid:{color:'#e6eadf'},min:0,max:100},
+              y:{title:{display:true,text:'スコア（小さいほど良い）'},grid:{color:'#e6eadf'},reverse:true}}}
+  });
+
+  // 散布図：練習回数 × スコア
+  if(corrFreqChart)corrFreqChart.destroy();
+  corrFreqChart=new Chart(document.getElementById('corrFreqChart'),{
+    type:'scatter',
+    data:{datasets:[{label:'ラウンド',data:freqPairs.map(p=>({x:p[0],y:p[1]})),
+      backgroundColor:'#1f5d3a',borderColor:'#fff',borderWidth:1.5,pointRadius:7,pointHoverRadius:9}]},
+    options:{responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{display:false},tooltip:{callbacks:{label:(c)=>`練習${c.parsed.x}回 / スコア${c.parsed.y}`}}},
+      scales:{x:{title:{display:true,text:'前30日の練習回数'},grid:{color:'#e6eadf'},min:0,ticks:{stepSize:1}},
+              y:{title:{display:true,text:'スコア（小さいほど良い）'},grid:{color:'#e6eadf'},reverse:true}}}
   });
 }
 
@@ -1080,6 +1207,70 @@ document.getElementById('importFile').onchange=(e)=>{
     }
   }catch(err){ toast('ファイルを読み込めませんでした'); } };
   rd.readAsText(f); e.target.value='';
+};
+
+// ============ Excelからラウンドを取り込み ============
+document.getElementById('importXlsxRoundBtn').onclick=()=>document.getElementById('importXlsxRoundFile').click();
+document.getElementById('importXlsxRoundFile').onchange=(e)=>{
+  const f=e.target.files[0]; if(!f) return;
+  const rd=new FileReader();
+  rd.onload=()=>{ try{
+    const wb=XLSX.read(rd.result,{type:'array'});
+    const dws=wb.Sheets['ホール明細'];
+    if(!dws) throw new Error('「ホール明細」シートが見つかりません');
+    const drows=XLSX.utils.sheet_to_json(dws,{defval:''});
+    if(drows.length===0) throw new Error('ホール明細に行がありません');
+    // サマリーシート（任意）から目標・振り返りを引けるよう準備（日付＋ゴルフ場をキーに）
+    const meta={};
+    const sws=wb.Sheets['サマリー'];
+    if(sws) XLSX.utils.sheet_to_json(sws,{defval:''}).forEach(r=>{
+      const k=String(r['日付']||'')+'|'+String(r['ゴルフ場']||'');
+      meta[k]={goal:String(r['目標']||''),good:String(r['良かった点']||''),
+               bad:String(r['改善点']||''),next:String(r['今後の取り組み']||'')};
+    });
+    // ホール明細を「日付＋ゴルフ場」単位でグループ化
+    const groups={};
+    drows.forEach(r=>{
+      const date=String(r['日付']||'').trim();
+      const course=String(r['ゴルフ場']||'').trim();
+      if(!date) return;
+      const key=date+'|'+course;
+      (groups[key]=groups[key]||{date,course,holes:{}});
+      const hn=parseInt(r['ホール'],10);
+      if(!hn||hn<1||hn>18) return;
+      groups[key].holes[hn]={
+        par:num(r['PAR']), score:num(r['スコア']), distHole:num(r['ホール距離Y']),
+        slope:String(r['傾斜']||''), fairway:String(r['FW幅']||''), rough:String(r['ラフ']||''),
+        green:String(r['グリーン']||''), apHole:num(r['2打目想定Y']), apReal:num(r['2打目実Y']),
+        carry:num(r['2打目の飛距離Y']),
+      };
+    });
+    const imported=Object.values(groups).map(g=>{
+      const holes=[];
+      for(let h=1;h<=18;h++){
+        const x=g.holes[h]||{};
+        holes.push({
+          par:x.par||null, score:x.score||null, distHole:x.distHole||null,
+          slope:x.slope||'', fairway:x.fairway||'', rough:x.rough||'', green:x.green||'',
+          apHole:x.apHole||null, apReal:x.apReal||null, carry:x.carry||null,
+        });
+      }
+      let total=0,played=0;
+      holes.forEach(x=>{ if(x.score){total+=x.score;played++;} });
+      const m=meta[g.date+'|'+g.course]||{};
+      return { id:uid(), date:g.date, course:g.course,
+        goal:m.goal||'', good:m.good||'', bad:m.bad||'', next:m.next||'',
+        holes, total, played };
+    }).filter(r=>r.played>0);
+    if(imported.length===0) throw new Error('スコアの入った有効なラウンドがありません');
+    if(confirm(`Excelからラウンド${imported.length}件を取り込みます。\n既存のラウンドに追加します（同じ日付・ゴルフ場でも別ラウンドとして追加されます）。よろしいですか？`)){
+      imported.forEach(r=>rounds.push(r));
+      rounds.sort((a,b)=>(a.date<b.date?1:-1));
+      save(); renderHistory(); renderStats();
+      switchTab('history'); toast(`ラウンド${imported.length}件を取り込みました ⛳`);
+    }
+  }catch(err){ toast('取り込めませんでした：'+(err.message||'形式を確認してください')); } };
+  rd.readAsArrayBuffer(f); e.target.value='';
 };
 
 // ============ Excelから練習を取り込み ============
