@@ -337,6 +337,7 @@
         <div class="stat-big"><div class="v" id="st-best">–</div><div class="l">ベストスコア</div></div>
         <div class="stat-big" style="background:linear-gradient(160deg,#3a8a5c,#1f5d3a)"><div class="v" id="st-rounds">–</div><div class="l">ラウンド数</div></div>
         <div class="stat-big" style="background:linear-gradient(160deg,#b8902f,#8a6a1f)"><div class="v" id="st-worst">–</div><div class="l">ワーストスコア</div></div>
+        <div class="stat-big" style="background:linear-gradient(160deg,#3a6e8a,#1f4a5d)"><div class="v" id="st-putts">–</div><div class="l">平均パット数/R</div></div>
       </div>
     </div>
 
@@ -363,7 +364,7 @@
     <div class="card" style="border:2px solid var(--turf)">
       <h2><span class="num">🔬</span>練習 × ラウンド 相関分析</h2>
       <p class="hint" style="margin-bottom:8px">直近のラウンドそれぞれについて、その<b>前30日間</b>に積み上げた練習量・アプローチ成功率と、当日のスコアの関係を見ます。練習が効いているかを確認できます（年で絞り込まず全期間で計算）。</p>
-      <div id="corrSummary" class="stat-grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:6px"></div>
+      <div id="corrSummary" class="stat-grid" style="grid-template-columns:repeat(2,1fr);margin-bottom:6px"></div>
       <p class="hint" id="corrNote" style="margin-top:4px"></p>
     </div>
 
@@ -377,6 +378,12 @@
       <h2>練習回数 × スコア</h2>
       <p class="hint" style="margin-bottom:8px">横軸＝ラウンド前30日間の練習回数、縦軸＝そのラウンドのスコア。練習量とスコアの関係を見ます。</p>
       <div class="chart-wrap"><canvas id="corrFreqChart"></canvas></div>
+    </div>
+
+    <div class="card">
+      <h2>パット数 × スコア</h2>
+      <p class="hint" style="margin-bottom:8px">横軸＝そのラウンドの合計パット数、縦軸＝スコア。パットを減らせばスコアが縮まるか（パッティングがスコアの何割を握るか）を確認できます。</p>
+      <div class="chart-wrap"><canvas id="corrPuttChart"></canvas></div>
     </div>
   </section>
 
@@ -497,6 +504,7 @@ const HOLE_FIELDS = [
   {key:'par',    label:'PAR',        type:'select'},
   {key:'score',  label:'スコア',      type:'number'},
   {key:'judge',  label:'判定',        type:'auto'},
+  {key:'putts',  label:'パット数',     type:'number'},
   {key:'distHole',label:'ホール距離(Y)', type:'number'},
   {key:'slope',  label:'傾斜',        type:'select-slope'},
   {key:'fairway',label:'フェアウェイ幅', type:'select-fw'},
@@ -562,7 +570,7 @@ function rebuildClean(){
   body+='</tbody>';
   t.innerHTML=head+body;
 }
-function aggInit(key){ return (key==='par'||key==='score'||key==='distHole'||key==='carry')?'–':''; }
+function aggInit(key){ return (key==='par'||key==='score'||key==='distHole'||key==='carry'||key==='putts')?'–':''; }
 
 function cellInput(f,h){
   const id=`c_${f.key}_${h}`;
@@ -603,8 +611,8 @@ function recalcRow(){
     const j=judgeName(score,par);
     jc.innerHTML = j?`<span class="badge ${j.cls}">${j.label}</span>`:'';
   }
-  // 集計（par,score,distHole,carry）
-  ['par','score','distHole','carry'].forEach(k=>{
+  // 集計（par,score,distHole,carry,putts）
+  ['par','score','distHole','carry','putts'].forEach(k=>{
     let out=0,inn=0,oc=false,ic=false;
     for(let h=0;h<9;h++){ const v=+getCell(k,h); if(v){out+=v;oc=true;} }
     for(let h=9;h<18;h++){ const v=+getCell(k,h); if(v){inn+=v;ic=true;} }
@@ -640,6 +648,7 @@ function collectRound(){
   for(let h=0;h<18;h++){
     holes.push({
       par:+getCell('par',h)||null, score:+getCell('score',h)||null,
+      putts:+getCell('putts',h)||null,
       distHole:+getCell('distHole',h)||null, slope:getCell('slope',h),
       fairway:getCell('fairway',h), rough:getCell('rough',h), green:getCell('green',h),
       apHole:+getCell('apHole',h)||null, apReal:+getCell('apReal',h)||null, carry:+getCell('carry',h)||null,
@@ -691,7 +700,7 @@ function loadRound(id){
   rebuildClean();
   r.holes.forEach((x,h)=>{
     const set=(k,v)=>{const el=document.getElementById(`c_${k}_${h}`); if(el&&v!=null&&v!=='') el.value=v;};
-    set('par',x.par); set('score',x.score); set('distHole',x.distHole); set('slope',x.slope);
+    set('par',x.par); set('score',x.score); set('putts',x.putts); set('distHole',x.distHole); set('slope',x.slope);
     set('fairway',x.fairway); set('rough',x.rough); set('green',x.green);
     set('apHole',x.apHole); set('apReal',x.apReal); set('carry',x.carry);
   });
@@ -722,7 +731,7 @@ function renderHistory(){
 }
 
 // ============ 統計 ============
-let trendChart=null, distChart=null, corrApChart=null, corrFreqChart=null;
+let trendChart=null, distChart=null, corrApChart=null, corrFreqChart=null, corrPuttChart=null;
 function years(){ return [...new Set(rounds.map(r=>r.date.slice(0,4)))].sort().reverse(); }
 
 function renderStats(){
@@ -736,11 +745,12 @@ function renderStats(){
   sel.onchange=()=>drawStats(sel.value);
 }
 function resetStats(){
-  ['st-avg','st-best','st-rounds','st-worst'].forEach(i=>document.getElementById(i).textContent='–');
+  ['st-avg','st-best','st-rounds','st-worst','st-putts'].forEach(i=>document.getElementById(i).textContent='–');
   document.querySelector('#distTable tbody').innerHTML='';
   if(trendChart)trendChart.destroy(); if(distChart)distChart.destroy();
   if(corrApChart){corrApChart.destroy();corrApChart=null;}
   if(corrFreqChart){corrFreqChart.destroy();corrFreqChart=null;}
+  if(corrPuttChart){corrPuttChart.destroy();corrPuttChart=null;}
   const cs=document.getElementById('corrSummary'); if(cs)cs.innerHTML='';
   const cn=document.getElementById('corrNote'); if(cn)cn.innerHTML='';
 }
@@ -753,6 +763,14 @@ function drawStats(year){
   document.getElementById('st-best').textContent=Math.min(...totals);
   document.getElementById('st-worst').textContent=Math.max(...totals);
   document.getElementById('st-rounds').textContent=rs.length;
+
+  // 平均パット数（パット入力のあるラウンドのみ・18H換算は単純合計の平均）
+  const puttRounds=rs.map(r=>{
+    let p=0,has=false; r.holes.forEach(x=>{ if(x.putts){p+=x.putts;has=true;} });
+    return has?p:null;
+  }).filter(v=>v!=null);
+  document.getElementById('st-putts').textContent = puttRounds.length
+    ? (puttRounds.reduce((a,b)=>a+b,0)/puttRounds.length).toFixed(1) : '–';
 
   // 内訳集計
   const C={eagle:0,birdie:0,par:0,bogey:0,dbogey:0,tri:0}; let played=0;
@@ -826,6 +844,7 @@ function drawCorrelation(){
   // 各ラウンドについて、前WINDOW日間の練習を集計
   const apPairs=[];   // [前30日のアプローチ平均成功率, スコア]
   const freqPairs=[]; // [前30日の練習回数, スコア]
+  const puttPairs=[]; // [そのラウンドの合計パット数, スコア]
   const sortedRounds=rounds.slice().filter(r=>r.date&&r.total).sort((a,b)=>a.date<b.date?-1:1);
   sortedRounds.forEach(r=>{
     const prior=practices.filter(p=>{
@@ -840,9 +859,12 @@ function drawCorrelation(){
       apPairs.push([apAvg, r.total]);
     }
     freqPairs.push([prior.length, r.total]);
+    // パット合計（パット入力のあるラウンドのみ）
+    let pt=0,hasPt=false; r.holes.forEach(x=>{ if(x.putts){pt+=x.putts;hasPt=true;} });
+    if(hasPt) puttPairs.push([pt, r.total]);
   });
 
-  const rAp=pearson(apPairs), rFreq=pearson(freqPairs);
+  const rAp=pearson(apPairs), rFreq=pearson(freqPairs), rPutt=pearson(puttPairs);
   // 全期間のアプローチ平均（参考値）
   const allAp=practices.map(p=>apRate(p)).filter(v=>v!=null);
   const apMean=allAp.length?(allAp.reduce((a,b)=>a+b,0)/allAp.length).toFixed(0):'–';
@@ -852,11 +874,13 @@ function drawCorrelation(){
   const fmt=(v)=> v==null?'–':(v>0?'+':'')+v.toFixed(2);
   cs.innerHTML=`
     <div class="stat-big" style="background:linear-gradient(160deg,#3a8a5c,#1f5d3a)">
-      <div class="v" style="font-size:30px">${apMean}${apMean==='–'?'':'%'}</div><div class="l">アプローチ平均成功率</div></div>
+      <div class="v" style="font-size:28px">${apMean}${apMean==='–'?'':'%'}</div><div class="l">アプローチ平均成功率</div></div>
     <div class="stat-big" style="background:linear-gradient(160deg,#b8902f,#8a6a1f)">
-      <div class="v" style="font-size:30px">${fmt(rAp)}</div><div class="l">アプローチ↔スコア 相関</div></div>
+      <div class="v" style="font-size:28px">${fmt(rAp)}</div><div class="l">アプローチ↔スコア 相関</div></div>
     <div class="stat-big">
-      <div class="v" style="font-size:30px">${fmt(rFreq)}</div><div class="l">練習回数↔スコア 相関</div></div>`;
+      <div class="v" style="font-size:28px">${fmt(rFreq)}</div><div class="l">練習回数↔スコア 相関</div></div>
+    <div class="stat-big" style="background:linear-gradient(160deg,#3a6e8a,#1f4a5d)">
+      <div class="v" style="font-size:28px">${fmt(rPutt)}</div><div class="l">パット数↔スコア 相関</div></div>`;
 
   // 解説テキスト
   const note=document.getElementById('corrNote');
@@ -869,8 +893,12 @@ function drawCorrelation(){
     const dir = rFreq<=0 ? '練習回数が多いほどスコアが良い傾向' : 'いまのデータでは練習回数とスコアの良い関係は出ていません';
     parts.push(`練習回数とスコアは「${corrStrength(rFreq)}」。${dir}。`);
   }
+  if(rPutt!=null){
+    const dir = rPutt>=0 ? 'パット数が少ないほどスコアが良い傾向（パッティング改善の余地が大きい）' : 'いまのデータではパット数とスコアの明確な関係は出ていません';
+    parts.push(`パット数とスコアは「${corrStrength(rPutt)}」。${dir}。`);
+  }
   if(parts.length===0) parts.push('相関を計算するにはデータが不足しています（ラウンド3件以上＋対応する練習記録が必要）。記録を続けると自動で分析されます。');
-  parts.push('※相関係数は -1〜+1。スコアは小さいほど良いため、マイナスが大きいほど「練習が効いている」ことを意味します。');
+  parts.push('※相関係数は -1〜+1。スコアは小さいほど良いため、アプローチ・練習はマイナスが、パット数はプラスが大きいほど「スコアに効いている」ことを意味します。');
   note.innerHTML=parts.join('<br>');
 
   // 散布図：アプローチ成功率 × スコア
@@ -894,6 +922,18 @@ function drawCorrelation(){
     options:{responsive:true,maintainAspectRatio:false,
       plugins:{legend:{display:false},tooltip:{callbacks:{label:(c)=>`練習${c.parsed.x}回 / スコア${c.parsed.y}`}}},
       scales:{x:{title:{display:true,text:'前30日の練習回数'},grid:{color:'#e6eadf'},min:0,ticks:{stepSize:1}},
+              y:{title:{display:true,text:'スコア（小さいほど良い）'},grid:{color:'#e6eadf'},reverse:true}}}
+  });
+
+  // 散布図：パット数 × スコア
+  if(corrPuttChart)corrPuttChart.destroy();
+  corrPuttChart=new Chart(document.getElementById('corrPuttChart'),{
+    type:'scatter',
+    data:{datasets:[{label:'ラウンド',data:puttPairs.map(p=>({x:p[0],y:p[1]})),
+      backgroundColor:'#2f6e8a',borderColor:'#fff',borderWidth:1.5,pointRadius:7,pointHoverRadius:9}]},
+    options:{responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{display:false},tooltip:{callbacks:{label:(c)=>`パット${c.parsed.x} / スコア${c.parsed.y}`}}},
+      scales:{x:{title:{display:true,text:'合計パット数'},grid:{color:'#e6eadf'},ticks:{stepSize:1}},
               y:{title:{display:true,text:'スコア（小さいほど良い）'},grid:{color:'#e6eadf'},reverse:true}}}
   });
 }
@@ -1119,13 +1159,13 @@ document.getElementById('exportXlsx').onclick=()=>{
   XLSX.utils.book_append_sheet(wb,ws1,'サマリー');
 
   // ホール明細シート
-  const det=[['日付','ゴルフ場','ホール','PAR','スコア','判定','ホール距離Y','傾斜','FW幅','ラフ','グリーン','2打目想定Y','2打目実Y','2打目の飛距離Y']];
+  const det=[['日付','ゴルフ場','ホール','PAR','スコア','判定','パット数','ホール距離Y','傾斜','FW幅','ラフ','グリーン','2打目想定Y','2打目実Y','2打目の飛距離Y']];
   rounds.forEach(r=>r.holes.forEach((x,i)=>{
     const j=judgeName(x.score,x.par);
-    det.push([r.date,r.course,i+1,x.par,x.score,j?j.label:'',x.distHole,x.slope,x.fairway,x.rough,x.green,x.apHole,x.apReal,x.carry]);
+    det.push([r.date,r.course,i+1,x.par,x.score,j?j.label:'',x.putts,x.distHole,x.slope,x.fairway,x.rough,x.green,x.apHole,x.apReal,x.carry]);
   }));
   const ws2=XLSX.utils.aoa_to_sheet(det);
-  ws2['!cols']=[{wch:12},{wch:20},{wch:6},{wch:5},{wch:6},{wch:10},{wch:10},{wch:12},{wch:8},{wch:10},{wch:12},{wch:11},{wch:11},{wch:9}];
+  ws2['!cols']=[{wch:12},{wch:20},{wch:6},{wch:5},{wch:6},{wch:10},{wch:8},{wch:10},{wch:12},{wch:8},{wch:10},{wch:12},{wch:11},{wch:11},{wch:9}];
   XLSX.utils.book_append_sheet(wb,ws2,'ホール明細');
 
   // 年間統計シート
@@ -1239,7 +1279,7 @@ document.getElementById('importXlsxRoundFile').onchange=(e)=>{
       const hn=parseInt(r['ホール'],10);
       if(!hn||hn<1||hn>18) return;
       groups[key].holes[hn]={
-        par:num(r['PAR']), score:num(r['スコア']), distHole:num(r['ホール距離Y']),
+        par:num(r['PAR']), score:num(r['スコア']), putts:num(r['パット数']), distHole:num(r['ホール距離Y']),
         slope:String(r['傾斜']||''), fairway:String(r['FW幅']||''), rough:String(r['ラフ']||''),
         green:String(r['グリーン']||''), apHole:num(r['2打目想定Y']), apReal:num(r['2打目実Y']),
         carry:num(r['2打目の飛距離Y']),
@@ -1250,7 +1290,7 @@ document.getElementById('importXlsxRoundFile').onchange=(e)=>{
       for(let h=1;h<=18;h++){
         const x=g.holes[h]||{};
         holes.push({
-          par:x.par||null, score:x.score||null, distHole:x.distHole||null,
+          par:x.par||null, score:x.score||null, putts:x.putts||null, distHole:x.distHole||null,
           slope:x.slope||'', fairway:x.fairway||'', rough:x.rough||'', green:x.green||'',
           apHole:x.apHole||null, apReal:x.apReal||null, carry:x.carry||null,
         });
