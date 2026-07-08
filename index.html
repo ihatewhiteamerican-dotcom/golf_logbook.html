@@ -1277,7 +1277,7 @@ document.getElementById('importXlsxRoundFile').onchange=(e)=>{
   const f=e.target.files[0]; if(!f) return;
   const rd=new FileReader();
   rd.onload=()=>{ try{
-    const wb=XLSX.read(rd.result,{type:'array'});
+    const wb=XLSX.read(rd.result,{type:'array',cellDates:true});
     const dws=wb.Sheets['ホール明細'];
     if(!dws) throw new Error('「ホール明細」シートが見つかりません');
     const drows=XLSX.utils.sheet_to_json(dws,{defval:''});
@@ -1286,14 +1286,14 @@ document.getElementById('importXlsxRoundFile').onchange=(e)=>{
     const meta={};
     const sws=wb.Sheets['サマリー'];
     if(sws) XLSX.utils.sheet_to_json(sws,{defval:''}).forEach(r=>{
-      const k=String(r['日付']||'')+'|'+String(r['ゴルフ場']||'');
+      const k=toDateStr(r['日付'])+'|'+String(r['ゴルフ場']||'');
       meta[k]={goal:String(r['目標']||''),good:String(r['良かった点']||''),
                bad:String(r['改善点']||''),next:String(r['今後の取り組み']||'')};
     });
     // ホール明細を「日付＋ゴルフ場」単位でグループ化
     const groups={};
     drows.forEach(r=>{
-      const date=String(r['日付']||'').trim();
+      const date=toDateStr(r['日付']);
       const course=String(r['ゴルフ場']||'').trim();
       if(!date) return;
       const key=date+'|'+course;
@@ -1341,7 +1341,7 @@ document.getElementById('importXlsxFile').onchange=(e)=>{
   const f=e.target.files[0]; if(!f) return;
   const rd=new FileReader();
   rd.onload=()=>{ try{
-    const wb=XLSX.read(rd.result,{type:'array'});
+    const wb=XLSX.read(rd.result,{type:'array',cellDates:true});
     const ws=wb.Sheets['練習サマリー'];
     if(!ws) throw new Error('練習サマリーシートが見つかりません');
     const rows=XLSX.utils.sheet_to_json(ws,{defval:''});
@@ -1361,7 +1361,7 @@ document.getElementById('importXlsxFile').onchange=(e)=>{
     const imported=rows.map(r=>{
       const id=String(r['ID']||uid());
       return {
-        id, date:String(r['日付']||''), place:String(r['練習場所']||''), goal:String(r['目標']||''),
+        id, date:toDateStr(r['日付']), place:String(r['練習場所']||''), goal:String(r['目標']||''),
         clubs:clubBy[id]||[], irr:irrBy[id]||[],
         apTry:num(r['アプローチ試行']), apOk:num(r['アプローチ成功']), apNote:'',
         good:String(r['良かった点']||''), bad:String(r['悪かった点']||''), next:String(r['今後の取り組み']||''),
@@ -1378,6 +1378,27 @@ document.getElementById('importXlsxFile').onchange=(e)=>{
   rd.readAsArrayBuffer(f); e.target.value='';
 };
 function num(v){ const n=parseFloat(v); return isNaN(n)?null:n; }
+// Excelの日付（シリアル値／Dateオブジェクト／文字列）をYYYY-MM-DDに正規化
+function toDateStr(v){
+  if(v==null||v==='') return '';
+  if(v instanceof Date){
+    if(isNaN(v.getTime())) return '';
+    const y=v.getFullYear(),m=String(v.getMonth()+1).padStart(2,'0'),d=String(v.getDate()).padStart(2,'0');
+    return `${y}-${m}-${d}`;
+  }
+  if(typeof v==='number'){
+    const d=XLSX.SSF.parse_date_code(v);
+    if(!d) return '';
+    return `${d.y}-${String(d.m).padStart(2,'0')}-${String(d.d).padStart(2,'0')}`;
+  }
+  const s=String(v).trim();
+  if(/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const m1=s.match(/^(\d{4})[\/年](\d{1,2})[\/月](\d{1,2})/);
+  if(m1) return `${m1[1]}-${m1[2].padStart(2,'0')}-${m1[3].padStart(2,'0')}`;
+  const m2=s.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})$/);
+  if(m2) return `${m2[3]}-${m2[1].padStart(2,'0')}-${m2[2].padStart(2,'0')}`;
+  return s;
+}
 document.getElementById('wipeBtn').onclick=()=>{
   if(confirm('すべてのデータ（ラウンド・練習）を削除します。元に戻せません。本当に削除しますか？')){
     rounds=[]; save(); practices=[]; savePractice();
