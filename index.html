@@ -209,7 +209,11 @@
   .round-item:hover{border-color:var(--turf-lt);box-shadow:var(--shadow)}
   .round-item .date{font-size:11px;color:var(--ink-soft);font-weight:700}
   .round-item .course{font-size:15px;font-weight:800;color:var(--ink)}
-  .round-item .sc{margin-left:auto;text-align:right}
+  .round-item .sc{text-align:right}
+  .round-item>div:last-child{margin-left:auto}
+  .round-del{background:none;border:none;font-size:19px;cursor:pointer;opacity:.4;
+    padding:6px;border-radius:8px;line-height:1;transition:.15s;flex-shrink:0}
+  .round-del:hover{opacity:1;background:#fbecea}
   .round-item .sc .big{font-size:26px;font-weight:800;color:var(--turf-dk);line-height:1}
   .round-item .sc .vs{font-size:11px;font-weight:700}
   .vs-pos{color:var(--flag)}.vs-neg{color:var(--birdie)}.vs-eq{color:var(--ink-soft)}
@@ -725,9 +729,27 @@ function renderHistory(){
         <div class="date">${r.date} (${'日月火水木金土'[d.getDay()]})</div>
         <div class="course">${r.course||'（コース未入力）'}</div>
       </div>
-      <div class="sc"><div class="big">${r.total}</div><div class="vs ${cls}">${vsStr} / ${r.played}H</div></div>
+      <div style="display:flex;align-items:center;gap:10px">
+        <div class="sc"><div class="big">${r.total}</div><div class="vs ${cls}">${vsStr} / ${r.played}H</div></div>
+        <button class="round-del" title="このラウンドを削除" onclick="deleteRound('${r.id}',event)">🗑</button>
+      </div>
     </div>`;
   }).join('');
+}
+
+// 履歴から1件削除
+function deleteRound(id, ev){
+  if(ev) ev.stopPropagation();
+  const r=rounds.find(x=>x.id===id); if(!r) return;
+  const label=`${r.date}${r.course?'／'+r.course:''}（スコア${r.total}）`;
+  if(confirm(`このラウンドを削除します。\n${label}\n\nこの操作は取り消せません。よろしいですか？`)){
+    rounds=rounds.filter(x=>x.id!==id);
+    save();
+    // いま編集フォームに読み込み中のラウンドを消した場合はフォームもクリア
+    if(document.getElementById('editingId').value===id) clearForm();
+    renderHistory(); renderStats();
+    toast('ラウンドを削除しました');
+  }
 }
 
 // ============ 統計 ============
