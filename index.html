@@ -685,10 +685,16 @@ document.getElementById('saveBtn').onclick=()=>{
 
 document.getElementById('clearBtn').onclick=()=>{ if(confirm('入力中の内容をクリアしますか？')) clearForm(); };
 
+// 今日の日付を端末のローカル時刻でYYYY-MM-DDにする（toISOStringはUTCなので日本時間の朝9時前は前日になる）
+function todayStr(){
+  const t=new Date();
+  return `${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`;
+}
+
 function clearForm(){
   document.getElementById('editingId').value='';
   ['r-course','r-goal','r-good','r-bad','r-next'].forEach(id=>document.getElementById(id).value='');
-  document.getElementById('r-date').value=new Date().toISOString().slice(0,10);
+  document.getElementById('r-date').value=todayStr();
   rebuildClean(); attachHoleEvents(); recalcRow();
 }
 
@@ -1069,7 +1075,7 @@ document.getElementById('clearPractice').onclick=()=>{ if(confirm('入力中の�
 function clearPracticeForm(){
   document.getElementById('editingPracticeId').value='';
   ['p-place','p-goal','ap-try','ap-ok','ap-note','p-good','p-bad','p-next'].forEach(id=>document.getElementById(id).value='');
-  document.getElementById('p-date').value=new Date().toISOString().slice(0,10);
+  document.getElementById('p-date').value=todayStr();
   document.getElementById('clubList').innerHTML='';
   document.getElementById('irrList').innerHTML='';
   document.getElementById('ap-rate').textContent='–';
